@@ -7,8 +7,8 @@
 > Turn this on if you want **real per-user accountability** — a token each person
 > must present, so usernames can't simply be made up, and access can be revoked.
 
-This is fully built in and **disabled until you set `MCP_AUTH_TOKENS`**. Nothing
-changes for existing users until you do.
+This is fully built in and **disabled until you set `MCP_AUTH_TOKENS_FILE` (or
+`MCP_AUTH_TOKENS`)**. Nothing changes for existing users until you do.
 
 ---
 
@@ -24,26 +24,79 @@ changes for existing users until you do.
 
 ---
 
-## Step 1 — Generate tokens
-
-On the VM (or anywhere), make one random token per user:
-
-```bash
-openssl rand -hex 24
-```
-
-Run it once per person. Keep a list mapping token → person, e.g.:
-
-```
-anna.k  → 2f9a3c...e1
-ben.r   → 7c3b88...90
-```
+There are two ways to supply the tokens. **Recommended: the member CSV** — you
+keep one file (names + tokens), the server reads it directly, and you hand each
+person their own token. The inline `.env` list still works for a handful of users.
 
 ---
 
-## Step 2 — Enable it in `.env`
+## Recommended — tokens from the member CSV
 
-Edit `.env` and set `MCP_AUTH_TOKENS` to comma-separated `token=username` pairs:
+You have `Mitglieder_detail.csv` with `DisplayName,Name` (Name = IDM username).
+Add a **`Token`** column and point the server at the file.
+
+### Step 1 — Generate a token per person (on the VM)
+
+```bash
+python3 scripts/make-tokens.py            # defaults to Mitglieder_detail.csv
+```
+
+This adds a random `Token` to every row that doesn't have one yet. It's safe to
+re-run — **existing tokens are kept**, only new people get one. Result:
+
+```
+DisplayName,Name,Token
+"Monajem, Mehrpad",hu26hase,3f9c…（48 hex chars）
+"Höppel, Heinz Werner",hoeppel,87be…
+...
+```
+
+> 🔒 This file is now your **master key list**. It's git-ignored and the script
+> sets it to `chmod 600`. Never commit it, never put it on a shared drive, and
+> hand out tokens **one per person** — don't forward the whole file.
+
+### Step 2 — Mount the CSV and enable it
+
+In `docker-compose.yml`, under the `mcp` service `volumes:`, uncomment:
+
+```yaml
+    - ./Mitglieder_detail.csv:/config/members.csv:ro
+```
+
+In `.env`:
+
+```dotenv
+MCP_AUTH_TOKENS_FILE=/config/members.csv
+```
+
+Restart:
+
+```bash
+docker compose up -d mcp
+docker compose logs mcp | grep -i auth      # auth=token (23 keys)
+curl http://localhost:8080/health           # "auth": "token"
+```
+
+### Step 3 — Give each person their token
+
+From the CSV, send each person **their own** `Token` value (privately). When you
+install OpenCode for them, put it in the config (Step 3 below). To **add/remove**
+people later: edit the CSV (add a row + re-run the script, or delete a row) then
+`docker compose up -d mcp`.
+
+---
+
+## Alternative — inline tokens in `.env` (small groups)
+
+### Step 1 — Generate tokens
+
+```bash
+openssl rand -hex 24        # run once per person
+```
+
+### Step 2 — Enable it in `.env`
+
+Set `MCP_AUTH_TOKENS` to comma-separated `token=username` pairs:
 
 ```
 MCP_AUTH_TOKENS=2f9a3c...e1=anna.k,7c3b88...90=ben.r
@@ -56,7 +109,8 @@ docker compose up -d mcp
 curl http://localhost:8080/health      # "auth": "token"
 ```
 
-The startup log now shows `auth=token (N keys)`.
+The startup log shows `auth=token (N keys)`. (If both `MCP_AUTH_TOKENS_FILE` and
+`MCP_AUTH_TOKENS` are set, they merge; inline wins on conflicts.)
 
 > Using the **second corpus** server too? It reads the same `.env`, so the same
 > tokens work there. Restart it with `docker compose --profile second up -d`.
@@ -73,7 +127,7 @@ In their `opencode.json`, add an `Authorization` header alongside (or instead of
   "mcp": {
     "msei-publications": {
       "type": "remote",
-      "url": "http://10.12.0.5:8080/mcp",
+      "url": "http://10.76.33.35:8080/mcp",
       "enabled": true,
       "headers": {
         "Authorization": "Bearer 2f9a3c...e1"
@@ -110,11 +164,107 @@ The audit log shows the mapped user and flags rejected attempts:
 
 ---
 
-## Managing tokens
+## Managing the member list from the terminal (VM)
 
-- **Add a user:** append `,newtoken=name` to `MCP_AUTH_TOKENS`, `docker compose up -d mcp`.
-- **Revoke a user:** remove their pair, restart. Their token stops working immediately.
-- **Rotate:** generate a new token, swap it in, restart, give the user the new one.
+Everything below is done **on the VM**, in the repo folder
+(`cd ~/MSEI_mcp_server`). The file is `Mitglieder_detail.csv` — the columns are
+`DisplayName,Name,Token`.
+
+### Look at the current list
+
+```bash
+# names + usernames only (never print the whole file into a shared screen —
+# the Token column is secret). This shows just the first two columns:
+cut -d, -f1,2 Mitglieder_detail.csv
+```
+
+### ➕ Add a new person
+
+You only need their **display name** and **IDM username**. Two ways:
+
+```bash
+# 1) Append one row. Quote the DisplayName because it contains a comma.
+echo '"Neumann, Lisa",xy99abcd' >> Mitglieder_detail.csv
+
+# 2) Mint the token for the new row (existing tokens are left untouched):
+python3 scripts/make-tokens.py
+
+# 3) Reload the server so the new token is live:
+docker compose up -d mcp
+```
+
+Editing by hand instead? Open it with `nano Mitglieder_detail.csv`, add the line,
+save (`Ctrl+O`, `Enter`, `Ctrl+X`), then run steps 2–3.
+
+> To add several people, paste multiple `"Last, First",username` lines, then run
+> the script once — it fills every row that has no token.
+
+### ➖ Remove a person (revoke access)
+
+Delete their line, then restart. Their token stops working immediately.
+
+```bash
+# Remove by IDM username (here: xy99abcd). Makes a .bak backup first.
+sed -i.bak '/,xy99abcd/d' Mitglieder_detail.csv
+docker compose up -d mcp
+
+# check they're gone, then remove the backup (it still holds their old token):
+cut -d, -f1,2 Mitglieder_detail.csv
+shred -u Mitglieder_detail.csv.bak   # or: rm Mitglieder_detail.csv.bak
+```
+
+Prefer to keep the person but kill only their key? Blank the token cell instead
+of deleting the row (edit in `nano`, remove the hex after the last comma), then
+`python3 scripts/make-tokens.py` to issue a fresh one and restart.
+
+### 🔁 Rotate one person's token
+
+```bash
+nano Mitglieder_detail.csv          # delete the hex after the last comma on their row
+python3 scripts/make-tokens.py      # mints a new token only for that row
+docker compose up -d mcp            # activate
+```
+
+Give them the new token (old one is now dead).
+
+---
+
+## Download the CSV to your PC (to hand out the tokens)
+
+The tokens live only on the VM. To read off each person's token and distribute
+them, copy the file to your own computer with **`scp`** (secure copy over SSH).
+
+**Windows (PowerShell)** — `scp` ships with Windows 10/11:
+
+```powershell
+# from YOUR PC. Replace root@… with how you SSH to the VM.
+scp root@10.76.33.35:~/MSEI_mcp_server/Mitglieder_detail.csv "$env:USERPROFILE\Desktop\Mitglieder_detail.csv"
+```
+
+Behind the proxy / not on the office LAN? Use the same SSH path you already use to
+reach the VM (VPN or jump host) — `scp` follows your `~/.ssh/config`. If you tunnel,
+`scp -P <port> root@127.0.0.1:~/MSEI_mcp_server/Mitglieder_detail.csv .`
+
+**macOS / Linux:**
+
+```bash
+scp root@10.76.33.35:~/MSEI_mcp_server/Mitglieder_detail.csv ~/Desktop/
+```
+
+Then open it in Excel: the `Token` column is each person's key. Send each person
+**only their own** token (e.g. one short email each, or hand it over in person) —
+do **not** forward the whole file to the group.
+
+> 🔒 After you've handed out the keys, delete the copy from your PC (empty the
+> Recycle Bin / Trash too). The authoritative secret list stays on the VM only.
+
+---
+
+## Managing inline tokens (`.env` method)
+
+- **Add / revoke:** append or remove a `token=name` pair in `MCP_AUTH_TOKENS`, restart.
+- **Rotate:** generate a new token (`openssl rand -hex 24`), swap it in, restart,
+  give the user the new one.
 
 ---
 

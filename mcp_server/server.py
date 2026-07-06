@@ -94,9 +94,43 @@ def _parse_tokens(raw: str) -> Dict[str, str]:
     return out
 
 
-# Token auth is opt-in: set MCP_AUTH_TOKENS to enable it. While empty the server
-# trusts the network and the self-declared X-User header (see docs/10).
-AUTH_TOKENS = _parse_tokens(os.getenv("MCP_AUTH_TOKENS", ""))
+def _load_token_map(inline: str, file_path: str) -> Dict[str, str]:
+    """Build the token -> username map for API-token auth.
+
+    Two optional sources, merged:
+      * MCP_AUTH_TOKENS       — inline "token=username,token2=username2".
+      * MCP_AUTH_TOKENS_FILE  — path to a CSV with a "Name" (IDM username) and a
+        "Token" column (the faculty export with a Token column added by
+        scripts/make-tokens.py). Rows with a blank Token are skipped.
+    Inline entries win on collision. Empty result → token auth DISABLED.
+    """
+    tokens: Dict[str, str] = {}
+    path = (file_path or "").strip()
+    if path and os.path.isfile(path):
+        try:
+            with open(path, "r", encoding="utf-8-sig", newline="") as fh:
+                reader = csv.DictReader(fh)
+                fields = {(f or "").strip().lower(): f for f in (reader.fieldnames or [])}
+                name_f, tok_f = fields.get("name"), fields.get("token")
+                if tok_f:
+                    for row in reader:
+                        tok = (row.get(tok_f) or "").strip()
+                        name = (row.get(name_f) or "").strip() if name_f else ""
+                        if tok:
+                            tokens[tok] = name or ("user-" + tok[:6])
+        except OSError as exc:
+            log.warning("could not read MCP_AUTH_TOKENS_FILE %s: %s", path, exc)
+    tokens.update(_parse_tokens(inline))  # inline overrides file
+    return tokens
+
+
+# Token auth is opt-in: set MCP_AUTH_TOKENS and/or MCP_AUTH_TOKENS_FILE to enable
+# it. While empty the server trusts the network and the self-declared X-User
+# header (see docs/10). Tokens are unguessable secrets, so — unlike the X-User
+# allowlist — knowing a colleague's username does not grant access.
+AUTH_TOKENS = _load_token_map(
+    os.getenv("MCP_AUTH_TOKENS", ""), os.getenv("MCP_AUTH_TOKENS_FILE", "")
+)
 AUTH_ENABLED = bool(AUTH_TOKENS)
 
 

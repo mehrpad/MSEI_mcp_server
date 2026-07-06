@@ -45,11 +45,12 @@ services:
       MCP_TRANSPORT: streamable-http
     volumes:
       - mcp_data:/data          # used only if you enable AUDIT_LOG=/data/audit.log
-      # Optional username allowlist (docs/14). Uncomment to mount the member
-      # list read-only, then set ALLOWED_USERS_FILE=/config/allowed_users.csv in
-      # .env. The CSV needs a "Name" column of IDM usernames (the faculty export
-      # DisplayName,Name works as-is).
-      # - ./Mitglieder_detail.csv:/config/allowed_users.csv:ro
+      # Optional access control from the member CSV (read-only). Uncomment, then
+      # in .env set ONE of:
+      #   MCP_AUTH_TOKENS_FILE=/config/members.csv  → per-user tokens (docs/10, recommended)
+      #   ALLOWED_USERS_FILE=/config/members.csv    → X-User allowlist (docs/14, weaker)
+      # For tokens, add a Token column first: python3 scripts/make-tokens.py
+      # - ./Mitglieder_detail.csv:/config/members.csv:ro
     ports:
       # Published to the LAN so the ~100 OpenCode clients can connect.
       # Restrict who can actually reach it with the host firewall

@@ -130,7 +130,8 @@ MSEI_mcp_server/
 | `EXTERNAL_SEARCH` | `on` | External discovery (Crossref+OpenAlex). Set `off` to disable. |
 | `ALLOWED_USERS_FILE` | _(unset)_ | Username allowlist file (in-container) — faculty CSV (`Name` column) or one-per-line. Empty = anyone. See [docs/14](docs/14-user-allowlist.md). |
 | `ALLOWED_USERS` | _(unset)_ | Extra allowlisted usernames, inline comma-separated (merged with the file). |
-| `MCP_AUTH_TOKENS` | _(unset)_ | Optional per-user API tokens (`token=name,…`). Empty = open (IP + `X-User`). See [docs/10](docs/10-api-token-auth.md). |
+| `MCP_AUTH_TOKENS` | _(unset)_ | Optional per-user API tokens inline (`token=name,…`). Empty = open (IP + `X-User`). See [docs/10](docs/10-api-token-auth.md). |
+| `MCP_AUTH_TOKENS_FILE` | _(unset)_ | Per-user tokens from a CSV with `Name` + `Token` columns (from `scripts/make-tokens.py`). Strong, unspoofable auth. See [docs/10](docs/10-api-token-auth.md). |
 | `COLLECTION_PREFIX_2` | _(unset)_ | Second corpus for the optional `--profile second` server ([docs/08](docs/08-update-add-database.md)). |
 | `HOST_PORT_2` | `8081` | Port for the optional second-corpus server. |
 | `AUDIT_LOG` | _(unset)_ | If set (e.g. `/data/audit.log`), keep a permanent audit file. |
