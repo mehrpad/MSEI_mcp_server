@@ -3,10 +3,10 @@
 > Goal: only let a **fixed list of people** use the MCP server, and turn
 > everyone else away — based on their **IDM username**.
 
-By default the server accepts anyone who can reach it on the network (it just
-logs the `X-User` name each client declares). This page adds an **allowlist**:
-the server checks each request's username against a list you provide and returns
-**403 Forbidden** to anyone not on it.
+By default the server uses an **allowlist**: it checks each request's username
+against the mounted member list and returns **403 Forbidden** to anyone not on
+it. If the list file is missing or empty, the server fails closed instead of
+accepting everyone.
 
 ---
 
@@ -66,16 +66,21 @@ Matching is **case-insensitive**.
 1. **Put the list file on the VM.** If you already have `Mitglieder_detail.csv`
    in the repo folder, you're set (it stays out of git — it holds personal data).
 
-2. **Mount it into the container.** In `docker-compose.yml`, under the `mcp`
-   service's `volumes:`, uncomment:
+2. **Mount it into the container.** `docker-compose.yml` does this by default:
 
    ```yaml
-       - ./Mitglieder_detail.csv:/config/allowed_users.csv:ro
+       - type: bind
+         source: ${ALLOWED_USERS_HOST_FILE:-./Mitglieder_detail.csv}
+         target: /config/allowed_users.csv
+         read_only: true
+         bind:
+           create_host_path: false
    ```
 
-3. **Point the server at it.** In `.env`, uncomment:
+3. **Point the server at it.** `.env.example` now sets this by default:
 
    ```dotenv
+   ALLOWLIST_ENABLED=on
    ALLOWED_USERS_FILE=/config/allowed_users.csv
    # optional: also allow an admin username not in the CSV
    # ALLOWED_USERS=admin.ops
@@ -151,10 +156,10 @@ That's it — no rebuild, no image change.
 
 ---
 
-## Turn it off
+## Turn it off for maintenance
 
-Comment the `ALLOWED_USERS_FILE` line in `.env` (and the volume line if you like),
-then `docker compose up -d mcp`. The server goes back to open (IP + `X-User`).
+Set `ALLOWLIST_ENABLED=off` in `.env`, then `docker compose up -d mcp`. Leave it
+on for normal operation.
 
 ---
 

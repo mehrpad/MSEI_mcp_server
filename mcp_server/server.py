@@ -65,12 +65,17 @@ MCP_HOST = os.getenv("MCP_HOST", "0.0.0.0")
 MCP_PORT = int(os.getenv("MCP_PORT", "8080"))
 MCP_TRANSPORT = os.getenv("MCP_TRANSPORT", "streamable-http")
 AUDIT_LOG = os.getenv("AUDIT_LOG", "").strip()
+DEFAULT_ALLOWED_USERS_FILE = "/config/allowed_users.csv"
 
 # External discovery (Crossref + OpenAlex): on by default; needs internet (via the
 # proxy). CONTACT_EMAIL joins the API "polite pool" for higher rate limits.
 EXTERNAL_SEARCH = os.getenv("EXTERNAL_SEARCH", "on").strip().lower() not in ("0", "off", "false", "no", "")
 CONTACT_EMAIL = os.getenv("CONTACT_EMAIL", "").strip()
 XREF_CACHE_DB = os.getenv("XREF_CACHE_DB", "/data/crossref_openalex_cache.sqlite")
+
+
+def _env_on(name: str, default: str = "on") -> bool:
+    return os.getenv(name, default).strip().lower() not in ("0", "off", "false", "no", "")
 
 
 def _parse_tokens(raw: str) -> Dict[str, str]:
@@ -144,7 +149,8 @@ def _load_allowed_users(inline: str, file_path: str) -> set:
         header containing a "Name" column (e.g. the faculty member export),
         in which case only that column is taken.
     Everything is lower-cased and stripped so matching is case-insensitive.
-    Empty result → the allowlist is DISABLED (server stays open).
+    Empty result leaves the default-enabled allowlist empty, so the server
+    fails closed instead of reopening to everyone.
     """
     users: set = set()
     for part in (inline or "").split(","):
@@ -181,16 +187,18 @@ def _load_allowed_users(inline: str, file_path: str) -> set:
     return users
 
 
-# Username allowlist is opt-in: set ALLOWED_USERS and/or ALLOWED_USERS_FILE to
-# restrict who may use the server to a fixed set of X-User names (docs/14).
-# While empty, every X-User is accepted (the default). NOTE: X-User is
-# self-declared, so this is a network-trust guard, not strong auth — pair it
-# with the subnet firewall, or use MCP_AUTH_TOKENS for unguessable per-user
-# secrets (docs/10).
+# Username allowlist is on by default. The compose file mounts
+# ./Mitglieder_detail.csv at /config/allowed_users.csv; override
+# ALLOWED_USERS_FILE only if you mount the list somewhere else. If the list is
+# missing or empty, the enabled allowlist denies everyone rather than silently
+# reopening the server. NOTE: X-User is self-declared, so this is a
+# network-trust guard, not strong auth — pair it with the subnet firewall, or
+# use MCP_AUTH_TOKENS for unguessable per-user secrets (docs/10).
+ALLOWED_USERS_FILE = os.getenv("ALLOWED_USERS_FILE", DEFAULT_ALLOWED_USERS_FILE)
 ALLOWED_USERS = _load_allowed_users(
-    os.getenv("ALLOWED_USERS", ""), os.getenv("ALLOWED_USERS_FILE", "")
+    os.getenv("ALLOWED_USERS", ""), ALLOWED_USERS_FILE
 )
-ALLOWLIST_ENABLED = bool(ALLOWED_USERS)
+ALLOWLIST_ENABLED = _env_on("ALLOWLIST_ENABLED", "on")
 
 
 def _coll(suffix: str = "") -> str:
@@ -216,6 +224,12 @@ logging.basicConfig(
 )
 log = logging.getLogger("publicationRAG")
 audit = logging.getLogger("publicationRAG.audit")
+if ALLOWLIST_ENABLED and not ALLOWED_USERS:
+    log.error(
+        "username allowlist is enabled but no users were loaded from "
+        "ALLOWED_USERS/ALLOWED_USERS_FILE=%s; all users will be rejected",
+        ALLOWED_USERS_FILE or "(unset)",
+    )
 if AUDIT_LOG:
     try:
         _h = logging.FileHandler(AUDIT_LOG, encoding="utf-8")
@@ -2069,7 +2083,7 @@ def _audit_wrapper(app, server_label: str):
                 return
             user = mapped
 
-        # Username allowlist (opt-in). Reject anyone whose resolved username is
+        # Username allowlist. Reject anyone whose resolved username is
         # not on the list. X-User is self-declared, so this is a network-trust
         # guard layered on the subnet firewall, not strong auth (docs/14).
         if ALLOWLIST_ENABLED and (user or "-").strip().lower() not in ALLOWED_USERS:

@@ -43,14 +43,20 @@ services:
       MCP_HOST: 0.0.0.0
       MCP_PORT: "8080"
       MCP_TRANSPORT: streamable-http
+      ALLOWLIST_ENABLED: ${ALLOWLIST_ENABLED:-on}
+      ALLOWED_USERS_FILE: ${ALLOWED_USERS_FILE:-/config/allowed_users.csv}
     volumes:
       - mcp_data:/data          # used only if you enable AUDIT_LOG=/data/audit.log
-      # Optional access control from the member CSV (read-only). Uncomment, then
-      # in .env set ONE of:
-      #   MCP_AUTH_TOKENS_FILE=/config/members.csv  → per-user tokens (docs/10, recommended)
-      #   ALLOWED_USERS_FILE=/config/members.csv    → X-User allowlist (docs/14, weaker)
-      # For tokens, add a Token column first: python3 scripts/make-tokens.py
-      # - ./Mitglieder_detail.csv:/config/members.csv:ro
+      # Default access control from the member CSV (read-only). The MCP server
+      # fails closed if the mounted file is missing or empty.
+      # For stronger per-user tokens, add a Token column and set
+      # MCP_AUTH_TOKENS_FILE=/config/allowed_users.csv (docs/10).
+      - type: bind
+        source: ${ALLOWED_USERS_HOST_FILE:-./Mitglieder_detail.csv}
+        target: /config/allowed_users.csv
+        read_only: true
+        bind:
+          create_host_path: false
     ports:
       # Published to the LAN so the ~100 OpenCode clients can connect.
       # Restrict who can actually reach it with the host firewall
@@ -79,8 +85,16 @@ services:
       MCP_TRANSPORT: streamable-http
       # Override the prefix from .env so this container serves the 2nd corpus.
       COLLECTION_PREFIX: ${COLLECTION_PREFIX_2:-materials_v2_external}
+      ALLOWLIST_ENABLED: ${ALLOWLIST_ENABLED:-on}
+      ALLOWED_USERS_FILE: ${ALLOWED_USERS_FILE:-/config/allowed_users.csv}
     volumes:
       - mcp_data:/data
+      - type: bind
+        source: ${ALLOWED_USERS_HOST_FILE:-./Mitglieder_detail.csv}
+        target: /config/allowed_users.csv
+        read_only: true
+        bind:
+          create_host_path: false
     ports:
       - "${HOST_PORT_2:-8081}:8080"
     networks: [internal]
