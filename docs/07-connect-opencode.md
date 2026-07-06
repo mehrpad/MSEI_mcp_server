@@ -74,7 +74,10 @@ Change the **`url`** to your VM and **`X-User`** to your name:
       "type": "remote",
       "url": "http://10.76.33.35:8080/mcp",
       "enabled": true,
-      "headers": { "X-User": "anna.k" }
+      "headers": {
+        "Authorization": "Bearer PASTE_YOUR_MSEI_TOKEN_HERE",
+        "X-User": "your.idm.username"
+      }
     }
   }
 }
@@ -85,12 +88,21 @@ Change the **`url`** to your VM and **`X-User`** to your name:
   `gemma-4-E4B-it`); a wrong one makes the gateway list the allowed IDs. **Prefer a
   good tool-caller (Qwen3.6 / DeepSeek); avoid `gpt-oss-120b`** (malformed tool-call
   ids → "Expected 'id' to be a string"), and never an embedding/OCR model.
-- `apiKey: "{env:NHR_API_TOKEN}"` — pulls the token you set in Step 1.
+- `apiKey: "{env:NHR_API_TOKEN}"` — pulls the NHR **LLM** token you set in Step 1.
 - `mcp.msei-publications.url` — the VM address from the admin, ending in `/mcp`.
-- `headers.X-User` — how you show up in the server's audit log (honour-system
-  label, not a password). **If the admin enabled the username allowlist
-  ([docs/14](14-user-allowlist.md)), this must be your exact IDM username**
-  (e.g. `hu26hase`) or the server returns 403.
+- `headers.Authorization` — **your personal MSEI access token** from the admin.
+  Replace `PASTE_YOUR_MSEI_TOKEN_HERE` with the long value you were given, keeping
+  the word `Bearer ` and a space in front (so it reads `Bearer 3f9c…`). This is
+  what lets you into the publication server. *If the admin hasn't turned on tokens
+  yet, this line is simply ignored — leave it or delete it, either works.*
+- `headers.X-User` — your **IDM username** (e.g. `hu26hase`); how you show up in
+  the audit log. With tokens on it's optional (the token already identifies you);
+  with the username allowlist ([docs/14](14-user-allowlist.md)) it must match your
+  IDM name or the server returns 403.
+
+> 🔑 Two different secrets, don't mix them up: the **NHR token** (Step 1, for the
+> LLM) goes in `provider… apiKey`; the **MSEI token** (from the admin, for the
+> publication server) goes in `mcp… Authorization`.
 
 > **It must be one object** — a single `{ }` with `model`, `provider`, and `mcp`
 > as siblings (commas between, no stray `}`). An `EndOfFileExpected` error means a
@@ -148,7 +160,8 @@ Claude Code (CLI, desktop app, IDE extensions) speaks MCP too. Add the same
 server once, in a terminal:
 
 ```bash
-claude mcp add --transport http --scope user msei-publications http://10.76.33.35:8080/mcp --header "X-User: your.name"
+claude mcp add --transport http --scope user msei-publications http://10.76.33.35:8080/mcp \
+  --header "Authorization: Bearer PASTE_YOUR_MSEI_TOKEN_HERE" --header "X-User: your.idm.username"
 ```
 
 - `--scope user` = available in all your Claude Code projects.
@@ -161,7 +174,10 @@ Prefer editing config? Add this to `~/.claude.json` (user-global) or a project
 ```json
 { "mcpServers": { "msei-publications": {
   "type": "http", "url": "http://10.76.33.35:8080/mcp",
-  "headers": { "X-User": "your.name" } } } }
+  "headers": {
+    "Authorization": "Bearer PASTE_YOUR_MSEI_TOKEN_HERE",
+    "X-User": "your.idm.username"
+  } } } }
 ```
 
 Then ask: *"Use msei-publications: call corpus_stats, then search_publications for …"*
@@ -181,7 +197,8 @@ FAU VPN, or tunnel via SSH and point the client at `http://127.0.0.1:8080/mcp`.
 >    `setx NHR_API_TOKEN "..."` (mind the quotes; restart OpenCode after).
 > 3. Open `%USERPROFILE%\.config\opencode\opencode.json` and paste the ready file
 >    [`client-config/opencode.example.json`](../client-config/opencode.example.json);
->    set your `X-User` name and the VM `url`.
+>    set the VM `url`, your `X-User` = IDM username, and paste your **MSEI token**
+>    after `Bearer ` in the `Authorization` header.
 > 4. Restart OpenCode. Ask it to "call corpus_stats on msei-publications".
 
 ---
@@ -193,6 +210,7 @@ FAU VPN, or tunnel via SSH and point the client at `http://127.0.0.1:8080/mcp`.
 | `EndOfFileExpected` / JSON error on start | A brace closed the file too early. It must be **one** object — `model`, `provider`, `mcp` as siblings, commas between, no stray `}`. Validate at jsonlint.com. |
 | Model errors / `401 Unauthorized` | `NHR_API_TOKEN` isn't set in this session, or you didn't restart OpenCode after `setx`. Re-check `echo $env:NHR_API_TOKEN`. |
 | Tools don't appear | Check the `url` ends in `/mcp` and the VM IP is right. Open `http://<VM-IP>:8080/health` in a browser. |
+| MCP server `401` / `403`, or "unauthorized" | Your **MSEI token** is missing/wrong (401) or your `X-User` isn't allowed (403). Check the `Authorization` header reads `Bearer <your token>` (with the space) and `X-User` is your IDM username. Ask the admin to re-issue if unsure. |
 | `/health` hangs in the browser | Network/firewall: your machine isn't on the allowed subnet (admin → [step 06](06-run-mcp-server.md#3-lock-down-the-network-important)). |
 | Connects but every search errors | Server-side key/proxy issue — admin checks `docker compose logs mcp`. |
 

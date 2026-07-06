@@ -27,7 +27,10 @@
       "type": "remote",
       "url": "http://10.76.33.35:8080/mcp",
       "enabled": true,
-      "headers": { "X-User": "your.name" }
+      "headers": {
+        "Authorization": "Bearer PASTE_YOUR_MSEI_TOKEN_HERE",
+        "X-User": "your.idm.username"
+      }
     }
   }
 }
