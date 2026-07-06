@@ -1,6 +1,12 @@
 # Secrets / local config
 .env
 
+# Member/allowlist files hold personal data (names + IDM usernames) — never commit
+Mitglieder_detail.csv
+allowed_users.csv
+allowed_users.txt
+config/allowed_users.*
+
 # Runtime data
 data/
 *.log

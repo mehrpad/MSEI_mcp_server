@@ -78,9 +78,10 @@ a `/health` endpoint, and per-request IP + username audit logging.
 
 Switching to a different corpus is one line (`COLLECTION_PREFIX`) plus a restart;
 a second corpus can run side-by-side on another port (`docker compose --profile
-second up -d`) — see [`docs/08`](docs/08-update-add-database.md). Optional per-user
-**API-token auth** is built in and off by default —
-see [`docs/10`](docs/10-api-token-auth.md).
+second up -d`) — see [`docs/08`](docs/08-update-add-database.md). Access can be
+restricted to a fixed **username allowlist** (e.g. the faculty IDM list —
+[`docs/14`](docs/14-user-allowlist.md)), and optional per-user **API-token auth**
+is built in — both off by default ([`docs/10`](docs/10-api-token-auth.md)).
 
 ---
 
@@ -103,7 +104,7 @@ MSEI_mcp_server/
 ├── client-config/
 │   ├── opencode.example.json  ← what each user pastes into OpenCode
 │   └── README.md              ← the user-facing short guide
-└── docs/                      ← 00–13, the step-by-step setup guide
+└── docs/                      ← 00–14, the step-by-step setup guide
     ├── 00-overview.md            01-linux-basics.md       02-install-docker.md
     ├── 03-start-qdrant.md        04-load-vector-data.md   05-google-api-key.md
     ├── 06-run-mcp-server.md      07-connect-opencode.md   08-update-add-database.md
@@ -111,7 +112,8 @@ MSEI_mcp_server/
     ├── 10-api-token-auth.md      (optional: per-user tokens)
     ├── 11-proxy-setup.md         (FAU/RRZE: VM behind a proxy)
     ├── 12-remote-access.md       (from home: VPN / SSH tunnel)
-    └── 13-external-search.md     (Crossref + OpenAlex discovery)
+    ├── 13-external-search.md     (Crossref + OpenAlex discovery)
+    └── 14-user-allowlist.md      (optional: restrict users by IDM username)
 ```
 
 ---
@@ -126,6 +128,8 @@ MSEI_mcp_server/
 | `HOST_PORT` | `8080` | Port the server is published on. |
 | `CONTACT_EMAIL` | _(unset)_ | Email for the Crossref/OpenAlex "polite pool" ([docs/13](docs/13-external-search.md)). |
 | `EXTERNAL_SEARCH` | `on` | External discovery (Crossref+OpenAlex). Set `off` to disable. |
+| `ALLOWED_USERS_FILE` | _(unset)_ | Username allowlist file (in-container) — faculty CSV (`Name` column) or one-per-line. Empty = anyone. See [docs/14](docs/14-user-allowlist.md). |
+| `ALLOWED_USERS` | _(unset)_ | Extra allowlisted usernames, inline comma-separated (merged with the file). |
 | `MCP_AUTH_TOKENS` | _(unset)_ | Optional per-user API tokens (`token=name,…`). Empty = open (IP + `X-User`). See [docs/10](docs/10-api-token-auth.md). |
 | `COLLECTION_PREFIX_2` | _(unset)_ | Second corpus for the optional `--profile second` server ([docs/08](docs/08-update-add-database.md)). |
 | `HOST_PORT_2` | `8081` | Port for the optional second-corpus server. |

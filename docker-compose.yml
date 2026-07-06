@@ -45,6 +45,11 @@ services:
       MCP_TRANSPORT: streamable-http
     volumes:
       - mcp_data:/data          # used only if you enable AUDIT_LOG=/data/audit.log
+      # Optional username allowlist (docs/14). Uncomment to mount the member
+      # list read-only, then set ALLOWED_USERS_FILE=/config/allowed_users.csv in
+      # .env. The CSV needs a "Name" column of IDM usernames (the faculty export
+      # DisplayName,Name works as-is).
+      # - ./Mitglieder_detail.csv:/config/allowed_users.csv:ro
     ports:
       # Published to the LAN so the ~100 OpenCode clients can connect.
       # Restrict who can actually reach it with the host firewall

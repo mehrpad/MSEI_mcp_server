@@ -88,7 +88,9 @@ Change the **`url`** to your VM and **`X-User`** to your name:
 - `apiKey: "{env:NHR_API_TOKEN}"` — pulls the token you set in Step 1.
 - `mcp.msei-publications.url` — the VM address from the admin, ending in `/mcp`.
 - `headers.X-User` — how you show up in the server's audit log (honour-system
-  label, not a password).
+  label, not a password). **If the admin enabled the username allowlist
+  ([docs/14](14-user-allowlist.md)), this must be your exact IDM username**
+  (e.g. `hu26hase`) or the server returns 403.
 
 > **It must be one object** — a single `{ }` with `model`, `provider`, and `mcp`
 > as siblings (commas between, no stray `}`). An `EndOfFileExpected` error means a

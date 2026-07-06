@@ -13,6 +13,7 @@ cross-collection linking, image similarity search, structured table retrieval.
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import logging
 import os
@@ -97,6 +98,65 @@ def _parse_tokens(raw: str) -> Dict[str, str]:
 # trusts the network and the self-declared X-User header (see docs/10).
 AUTH_TOKENS = _parse_tokens(os.getenv("MCP_AUTH_TOKENS", ""))
 AUTH_ENABLED = bool(AUTH_TOKENS)
+
+
+def _load_allowed_users(inline: str, file_path: str) -> set:
+    """Build the set of usernames allowed to use the server.
+
+    Two optional sources, combined:
+      * ALLOWED_USERS   — inline comma-separated usernames.
+      * ALLOWED_USERS_FILE — path to a file listing usernames, either
+        one-per-line (blank lines and "#" comments ignored) OR a CSV with a
+        header containing a "Name" column (e.g. the faculty member export),
+        in which case only that column is taken.
+    Everything is lower-cased and stripped so matching is case-insensitive.
+    Empty result → the allowlist is DISABLED (server stays open).
+    """
+    users: set = set()
+    for part in (inline or "").split(","):
+        part = part.strip().lower()
+        if part:
+            users.add(part)
+    path = (file_path or "").strip()
+    if path and os.path.isfile(path):
+        try:
+            with open(path, "r", encoding="utf-8-sig", newline="") as fh:
+                rows = fh.read().splitlines()
+            # Detect a CSV with a "Name" column (e.g. the faculty export, whose
+            # DisplayName field is quoted and itself contains a comma — so this
+            # MUST use a real CSV parser, not str.split(",")).
+            name_col = None
+            if rows and "," in rows[0]:
+                header = next(csv.reader([rows[0]]))
+                lowered = [h.strip().lower() for h in header]
+                if "name" in lowered:
+                    name_col = lowered.index("name")
+            if name_col is not None:
+                for cells in csv.reader(rows[1:]):
+                    if len(cells) > name_col:
+                        val = cells[name_col].strip().lower()
+                        if val:
+                            users.add(val)
+            else:
+                for line in rows:
+                    line = line.strip()
+                    if line and not line.startswith("#"):
+                        users.add(line.strip('"').lower())
+        except OSError as exc:
+            log.warning("could not read ALLOWED_USERS_FILE %s: %s", path, exc)
+    return users
+
+
+# Username allowlist is opt-in: set ALLOWED_USERS and/or ALLOWED_USERS_FILE to
+# restrict who may use the server to a fixed set of X-User names (docs/14).
+# While empty, every X-User is accepted (the default). NOTE: X-User is
+# self-declared, so this is a network-trust guard, not strong auth — pair it
+# with the subnet firewall, or use MCP_AUTH_TOKENS for unguessable per-user
+# secrets (docs/10).
+ALLOWED_USERS = _load_allowed_users(
+    os.getenv("ALLOWED_USERS", ""), os.getenv("ALLOWED_USERS_FILE", "")
+)
+ALLOWLIST_ENABLED = bool(ALLOWED_USERS)
 
 
 def _coll(suffix: str = "") -> str:
@@ -1975,6 +2035,22 @@ def _audit_wrapper(app, server_label: str):
                 return
             user = mapped
 
+        # Username allowlist (opt-in). Reject anyone whose resolved username is
+        # not on the list. X-User is self-declared, so this is a network-trust
+        # guard layered on the subnet firewall, not strong auth (docs/14).
+        if ALLOWLIST_ENABLED and (user or "-").strip().lower() not in ALLOWED_USERS:
+            audit.info(json.dumps({
+                "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                "ip": ip, "user": user, "method": method, "path": path,
+                "auth": "denied-user",
+            }))
+            await _asgi_json(send, 403, {
+                "error": "forbidden",
+                "detail": "this user is not on the allowlist; set X-User to your "
+                          "IDM username (ask the admin if unsure)",
+            })
+            return
+
         audit.info(json.dumps({
             "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "ip": ip,
@@ -2005,9 +2081,10 @@ def main() -> None:
 
     server = build_server(qdrant_url=args.qdrant_url, host=args.host, port=args.port)
     log.info(
-        "publicationRAG-v2 starting | transport=%s | qdrant=%s | prefix=%s | model=%s | auth=%s",
+        "publicationRAG-v2 starting | transport=%s | qdrant=%s | prefix=%s | model=%s | auth=%s | allowlist=%s",
         args.transport, args.qdrant_url, COLLECTION_PREFIX, EMBED_MODEL,
         ("token (%d keys)" % len(AUTH_TOKENS)) if AUTH_ENABLED else "open (IP + X-User)",
+        ("on (%d users)" % len(ALLOWED_USERS)) if ALLOWLIST_ENABLED else "off",
     )
 
     # stdio: classic local transport (handy for testing with `mcp dev`).
