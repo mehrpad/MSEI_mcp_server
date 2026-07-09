@@ -778,6 +778,90 @@ def build_server(
         except Exception as exc:
             return {"error": str(exc)}
 
+    @mcp.tool()
+    def find_publications(
+        text: str,
+        top_k: int = 25,
+        fields: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        """Keyword / word search over publication METADATA (not semantic).
+
+        Unlike search_publications (which EMBEDS the query and matches meaning),
+        this scans every publication summary and returns those whose metadata
+        CONTAINS the given word(s) — a plain case-insensitive substring match.
+        Use it when semantic search is the wrong tool: finding an AUTHOR's papers
+        (e.g. "felfer"), an exact title word, or a journal name.
+
+        Multiple space-separated words are ANDed: every word must appear
+        somewhere in the searched fields (any order). It does a full scan of the
+        ~31k summaries, so it is thorough but takes a couple of seconds.
+
+        Args:
+            text: Word(s) to look for, e.g. "felfer" or "felfer superalloy".
+            top_k: Max publications to return (default 25). total_matches always
+                reports the true number found, even if more than top_k.
+            fields: Metadata fields to search. Default: title, authors,
+                first_author, journal, and the kw_* keyword lists.
+        """
+        default_fields = [
+            "title", "authors", "first_author", "journal",
+            "kw_alloy_system", "kw_techniques", "kw_mechanisms",
+            "kw_properties", "kw_approach",
+        ]
+        use_fields = fields or default_fields
+        terms = [w for w in text.lower().split() if w]
+        if not terms:
+            return {"error": "provide at least one word to search for"}
+
+        def _haystack(p: Dict[str, Any]) -> str:
+            parts: List[str] = []
+            for f in use_fields:
+                v = p.get(f)
+                if v is None:
+                    continue
+                if isinstance(v, (list, tuple)):
+                    parts.extend(str(x) for x in v)
+                else:
+                    parts.append(str(v))
+            return " ␟ ".join(parts).lower()
+
+        try:
+            records: List[Dict[str, Any]] = []
+            total = 0
+            next_offset = None
+            while True:
+                points, next_offset = backend.qdrant.scroll(
+                    collection_name=COLL_SUMMARIES,
+                    limit=512,
+                    offset=next_offset,
+                    with_payload=True,
+                )
+                if not points:
+                    break
+                for hit in points:
+                    p = hit.payload or {}
+                    hay = _haystack(p)
+                    if all(term in hay for term in terms):
+                        total += 1
+                        if len(records) < top_k:
+                            rec = _provenance(p, COLL_SUMMARIES, str(hit.id))
+                            rec.update({
+                                "authors": p.get("authors", []),
+                                "journal": p.get("journal", ""),
+                                "citation_count": p.get("citation_count"),
+                            })
+                            records.append(rec)
+                if next_offset is None:
+                    break
+            return {
+                "total_matches": total,
+                "returned": len(records),
+                "searched_fields": use_fields,
+                "results": records,
+            }
+        except Exception as exc:
+            return {"error": str(exc)}
+
     # ═══════════════════════════════════════════════════════════════════════
     # 2. CROSS-COLLECTION QUERIES (3 tools)
     # ═══════════════════════════════════════════════════════════════════════

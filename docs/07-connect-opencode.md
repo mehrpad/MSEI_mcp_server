@@ -143,14 +143,21 @@ A few of the most useful tools the assistant can call:
 |------|-----------|
 | `search_text` | Main semantic search over publication passages. |
 | `evidence_pack` | Gather text + tables + figures for a research question at once. |
-| `search_publications` | Find whole publications by topic. |
+| `search_publications` | Find whole publications by topic (semantic). |
+| `find_publications` | **Word search** over metadata — an author name (`felfer`), title word, or journal that semantic search misses. |
 | `get_publication` / `get_publication_chunks` | Read everything about one publication (by DOI). |
 | `search_tables` / `search_figures` | Find specific data tables or figures. |
 | `corpus_stats` / `list_keywords` | Understand what's in the library and how to filter. |
 | `search_external` / `get_external_work` | Find related work **not** in the library via Crossref + OpenAlex — DOI + abstract ([docs/13](13-external-search.md)). |
 
-(The server exposes **27 tools** in total — citation-graph queries, composition
+(The server exposes **28 tools** in total — citation-graph queries, composition
 search, image similarity, external discovery, and more.)
+
+> 💡 **Author or exact-word lookups:** the main search is *semantic* (it matches
+> meaning), so searching an **author name** like "Peter Felfer" returns little.
+> For that, ask it to use **`find_publications`** — a plain word search over
+> titles, authors, and journals: *"Use find_publications to list publications by
+> Felfer."*
 
 ---
 
