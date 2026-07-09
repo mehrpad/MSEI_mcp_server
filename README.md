@@ -66,12 +66,13 @@ The full, beginner-proof version is the numbered guide in [`docs/`](docs/).
 
 ## What the server exposes
 
-A FastMCP server (Streamable HTTP) with **28 tools** over the corpus's four
+A FastMCP server (Streamable HTTP) with **29 tools** over the corpus's four
 collections (text chunks, figures, tables, publication summaries): semantic search,
-a non-semantic **metadata word search** (`find_publications` — match an author
-name, title word, or journal that embeddings miss), multi-collection evidence
-packs, keyword/metadata filtering, citation-graph queries, composition/property
-search, image similarity, facets, and corpus stats.
+two **non-semantic word searches** — `find_publications` (match an author, title
+word, or journal in the metadata) and `search_text_keyword` (literal word match in
+the full body text via a Qdrant full-text index) for exact tokens embeddings miss,
+multi-collection evidence packs, keyword/metadata filtering, citation-graph
+queries, composition/property search, image similarity, facets, and corpus stats.
 Embeddings use Google `gemini-embedding-2-preview` (3072-dim, cosine). It also
 adds **external discovery** (`search_external` / `get_external_work` /
 `resolve_reference`) over **Crossref + OpenAlex** for related publications not in
@@ -96,7 +97,7 @@ MSEI_mcp_server/
 ├── docker-compose.yml         ← Qdrant + MCP server
 ├── .env.example               ← copy to .env, set your key
 ├── mcp_server/
-│   ├── server.py              ← the MCP server (28 tools)
+│   ├── server.py              ← the MCP server (29 tools)
 │   ├── requirements.txt
 │   └── Dockerfile
 ├── scripts/

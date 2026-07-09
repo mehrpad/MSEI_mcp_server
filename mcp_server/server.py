@@ -414,6 +414,42 @@ def _provenance(payload: Dict[str, Any], collection: str, point_id: str) -> Dict
     }
 
 
+# ── Full-text keyword index (literal word search over body text) ──────────
+
+_text_index_ready = {"done": False}
+
+
+def _ensure_text_index(backend) -> None:
+    """Ensure COLL_TEXT.text has a Qdrant full-text index so MatchText (literal
+    word search) works. Idempotent and cheap to call on every request — it
+    short-circuits once the index exists."""
+    if _text_index_ready["done"]:
+        return
+    try:
+        backend.qdrant.create_payload_index(
+            collection_name=COLL_TEXT,
+            field_name="text",
+            field_schema=qm.TextIndexParams(
+                type="text",
+                tokenizer=qm.TokenizerType.WORD,
+                min_token_len=2,
+                max_token_len=30,
+                lowercase=True,
+            ),
+        )
+        log.info("full-text index ready on %s.text", COLL_TEXT)
+        _text_index_ready["done"] = True
+    except Exception as exc:
+        # Re-creating an identical index is a no-op in Qdrant; treat "already
+        # exists" as success. Other errors (e.g. Qdrant not up yet) leave the
+        # flag unset so the next call retries.
+        msg = str(exc).lower()
+        if "already" in msg or "exist" in msg:
+            _text_index_ready["done"] = True
+        else:
+            log.warning("full-text index not ready yet: %s", exc)
+
+
 # ── Backend class ─────────────────────────────────────────────────────────
 
 class QdrantV2Backend:
@@ -521,6 +557,14 @@ def build_server(
     backend = QdrantV2Backend(qdrant_url)
     mcp = FastMCP("publicationRAG-v2", host=host, port=port)
 
+    # Best-effort: build the full-text index for search_text_keyword now, so the
+    # first literal search is fast. Non-fatal if Qdrant isn't up yet — the tool
+    # re-ensures on demand.
+    try:
+        _ensure_text_index(backend)
+    except Exception:
+        pass
+
     # ═══════════════════════════════════════════════════════════════════════
     # 1. SEMANTIC SEARCH (4 tools)
     # ═══════════════════════════════════════════════════════════════════════
@@ -597,6 +641,67 @@ def build_server(
                 })
                 records.append(rec)
 
+            return {"count": len(records), "results": records}
+        except Exception as exc:
+            return {"error": str(exc)}
+
+    @mcp.tool()
+    def search_text_keyword(
+        words: str,
+        top_k: int = 10,
+        where: WhereFilter = None,
+        snippet_chars: int = 500,
+    ) -> Dict[str, Any]:
+        """Literal WORD search over the full body text (NOT semantic).
+
+        The opposite of search_text: instead of embedding the query and matching
+        meaning, this returns passages whose text literally CONTAINS the given
+        word(s), via a Qdrant full-text index. Use it for exact tokens that
+        embeddings blur — alloy designations (CMSX-4, René N5), acronyms (APT,
+        EBSD), rare terms, or an exact word you need verbatim.
+
+        Word-level AND: every word must be present in the passage (any order).
+        Punctuation splits words, so "CMSX-4" matches passages containing both
+        "cmsx" and "4". Matching is case-insensitive.
+
+        Args:
+            words: Word(s) that must appear, e.g. "rhenium creep" or "CMSX-4".
+            top_k: Max passages to return (default 10).
+            where: Optional metadata filter (same JSON format as search_text).
+            snippet_chars: Max characters in the returned snippet (default 500).
+        """
+        text = (words or "").strip()
+        if not text:
+            return {"error": "provide at least one word to search for"}
+        try:
+            _ensure_text_index(backend)
+            must: List[Any] = [qm.FieldCondition(key="text", match=qm.MatchText(text=text))]
+            must_not = None
+            extra = _build_qdrant_filter(where)
+            if extra is not None:
+                if extra.must:
+                    must.extend(extra.must)
+                must_not = extra.must_not or None
+            flt = qm.Filter(must=must, must_not=must_not)
+
+            points, _ = backend.qdrant.scroll(
+                collection_name=COLL_TEXT,
+                scroll_filter=flt,
+                limit=top_k,
+                with_payload=True,
+            )
+            records = []
+            for hit in points:
+                p = hit.payload or {}
+                rec = _provenance(p, COLL_TEXT, str(hit.id))
+                rec.update({
+                    "section": p.get("section", ""),
+                    "chunk_type": p.get("chunk_type", ""),
+                    "text": _snippet(p.get("text", ""), snippet_chars),
+                    "journal": p.get("journal", ""),
+                    "kw_alloy_system": p.get("kw_alloy_system", []),
+                })
+                records.append(rec)
             return {"count": len(records), "results": records}
         except Exception as exc:
             return {"error": str(exc)}
