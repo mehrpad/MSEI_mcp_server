@@ -426,6 +426,10 @@ def _ensure_text_index(backend) -> None:
     if _text_index_ready["done"]:
         return
     try:
+        # wait=False: return immediately and let Qdrant build the index in the
+        # background. Building over the full text collection (~351k chunks) takes
+        # far longer than the client's default timeout, so waiting would raise a
+        # spurious "timed out" even though the build succeeds server-side.
         backend.qdrant.create_payload_index(
             collection_name=COLL_TEXT,
             field_name="text",
@@ -436,15 +440,16 @@ def _ensure_text_index(backend) -> None:
                 max_token_len=30,
                 lowercase=True,
             ),
+            wait=False,
         )
-        log.info("full-text index ready on %s.text", COLL_TEXT)
+        log.info("full-text index requested on %s.text (building in background)", COLL_TEXT)
         _text_index_ready["done"] = True
     except Exception as exc:
         # Re-creating an identical index is a no-op in Qdrant; treat "already
-        # exists" as success. Other errors (e.g. Qdrant not up yet) leave the
-        # flag unset so the next call retries.
+        # exists" — and a timeout (the server keeps building) — as done. Genuine
+        # errors (e.g. Qdrant not up yet) leave the flag unset so we retry.
         msg = str(exc).lower()
-        if "already" in msg or "exist" in msg:
+        if "already" in msg or "exist" in msg or "time" in msg:
             _text_index_ready["done"] = True
         else:
             log.warning("full-text index not ready yet: %s", exc)
