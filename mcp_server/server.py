@@ -22,9 +22,12 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
-# A keyword/metadata filter: a JSON array of conditions, accepted either as a
-# native list (what most models pass) or a JSON-encoded string (back-compat).
-WhereFilter = Optional[Union[str, List[Dict[str, Any]]]]
+# A keyword/metadata filter. Accepted as a native value (what most models pass)
+# or a JSON-encoded string (back-compat). Two shapes:
+#   * flat list of conditions  -> ANDed together (the original form), or
+#   * grouped dict {"all":[…], "any":[…], "none":[…]} -> must / should / must_not,
+#     where each element is a condition OR a nested group (boolean chaining).
+WhereFilter = Optional[Union[str, List[Dict[str, Any]], Dict[str, Any]]]
 
 # Optional .env loading — convenient when running the server directly (not in
 # Docker). Harmless if python-dotenv is missing: Docker/compose inject the same
@@ -329,62 +332,117 @@ KEYWORD_GROUPS = {
 
 # ── Qdrant filter builder ────────────────────────────────────────────────
 
+def _condition_to_qdrant(cond: Dict[str, Any]):
+    """One where element -> a Qdrant condition.
+
+    A leaf condition {"field","op","value"} becomes a FieldCondition; a nested
+    group ({"all"/"any"/"none": [...]}) becomes a nested Filter. Returning either
+    is valid inside a Filter's must/should/must_not list, which is what makes
+    boolean nesting work.
+
+    Operators: eq, neq, in, contains_any, gte, lte, match_text.
+    """
+    if any(k in cond for k in ("all", "any", "none")):
+        return _group_to_qdrant(cond)
+
+    field = cond["field"]
+    op = cond["op"]
+    value = cond.get("value")
+
+    if op == "eq":
+        return qm.FieldCondition(key=field, match=qm.MatchValue(value=value))
+    if op == "neq":
+        # negation as a nested filter so it composes inside must/should too
+        return qm.Filter(must_not=[qm.FieldCondition(key=field, match=qm.MatchValue(value=value))])
+    if op in ("in", "contains_any"):
+        return qm.FieldCondition(key=field, match=qm.MatchAny(any=value))
+    if op == "gte":
+        return qm.FieldCondition(key=field, range=qm.Range(gte=value))
+    if op == "lte":
+        return qm.FieldCondition(key=field, range=qm.Range(lte=value))
+    if op == "match_text":
+        return qm.FieldCondition(key=field, match=qm.MatchText(text=value))
+    raise ValueError(f"unknown filter op: {op!r}")
+
+
+def _group_to_qdrant(group: Dict[str, Any]) -> Optional[qm.Filter]:
+    """Grouped boolean form -> Qdrant Filter.
+
+        {"all": [...], "any": [...], "none": [...]}
+        all  -> must     (AND)   any -> should (OR)   none -> must_not (NOT)
+
+    Each list element is a leaf condition or another group (nestable), e.g.
+        {"any": [
+            {"all": [{"field":"kw_alloy_system","op":"eq","value":"ni_base_superalloy"},
+                     {"field":"kw_techniques","op":"contains_any","value":["TEM"]}]},
+            {"all": [{"field":"kw_alloy_system","op":"eq","value":"co_base_superalloy"},
+                     {"field":"kw_techniques","op":"contains_any","value":["APT"]}]}
+        ]}
+    """
+    parts: Dict[str, Any] = {}
+    must = [_condition_to_qdrant(c) for c in group.get("all", [])]
+    should = [_condition_to_qdrant(c) for c in group.get("any", [])]
+    must_not = [_condition_to_qdrant(c) for c in group.get("none", [])]
+    if must:
+        parts["must"] = must
+    if should:
+        parts["should"] = should
+    if must_not:
+        parts["must_not"] = must_not
+    return qm.Filter(**parts) if parts else None
+
+
 def _build_qdrant_filter(where: WhereFilter) -> Optional[qm.Filter]:
-    """Convert a JSON where clause to a Qdrant Filter.
+    """Convert a where clause to a Qdrant Filter. Two accepted shapes:
 
-    where format (JSON array of conditions):
-    [
-      {"field": "kw_alloy_system", "op": "eq", "value": "ni_base_superalloy"},
-      {"field": "year", "op": "gte", "value": 2015},
-      {"field": "kw_techniques", "op": "in", "value": ["TEM", "APT"]},
-      {"field": "journal_sjr", "op": "gte", "value": 2.0},
-      {"field": "has_table", "op": "eq", "value": true},
-      {"field": "affiliations", "op": "contains_any", "value": ["FAU"]}
-    ]
+    1) Flat list of conditions — ANDed together (unchanged original behaviour):
+       [
+         {"field": "kw_alloy_system", "op": "eq", "value": "ni_base_superalloy"},
+         {"field": "year", "op": "gte", "value": 2015},
+         {"field": "kw_techniques", "op": "in", "value": ["TEM", "APT"]},
+         {"field": "article_type", "op": "neq", "value": "review"}
+       ]
 
-    Operators: eq, neq, in, gte, lte, contains_any
+    2) Grouped boolean form — for OR / nesting (see _group_to_qdrant):
+       {"all": [...], "any": [...], "none": [...]}
+
+    Operators: eq, neq, in, contains_any, gte, lte, match_text.
     """
     if not where:
         return None
 
-    conditions_raw = json.loads(where) if isinstance(where, str) else where
-    if not conditions_raw:
+    data = json.loads(where) if isinstance(where, str) else where
+    if not data:
         return None
 
+    # Grouped form.
+    if isinstance(data, dict):
+        return _group_to_qdrant(data)
+
+    # Flat list form — preserves the exact original mapping (identical output).
     must = []
     must_not = []
-
-    for cond in conditions_raw:
+    for cond in data:
+        if isinstance(cond, dict) and any(k in cond for k in ("all", "any", "none")):
+            grp = _group_to_qdrant(cond)
+            if grp is not None:
+                must.append(grp)
+            continue
         field = cond["field"]
         op = cond["op"]
-        value = cond["value"]
-
+        value = cond.get("value")
         if op == "eq":
-            must.append(qm.FieldCondition(
-                key=field, match=qm.MatchValue(value=value)
-            ))
+            must.append(qm.FieldCondition(key=field, match=qm.MatchValue(value=value)))
         elif op == "neq":
-            must_not.append(qm.FieldCondition(
-                key=field, match=qm.MatchValue(value=value)
-            ))
-        elif op == "in":
-            # Match any of the values in the list
-            must.append(qm.FieldCondition(
-                key=field, match=qm.MatchAny(any=value)
-            ))
+            must_not.append(qm.FieldCondition(key=field, match=qm.MatchValue(value=value)))
+        elif op in ("in", "contains_any"):
+            must.append(qm.FieldCondition(key=field, match=qm.MatchAny(any=value)))
         elif op == "gte":
-            must.append(qm.FieldCondition(
-                key=field, range=qm.Range(gte=value)
-            ))
+            must.append(qm.FieldCondition(key=field, range=qm.Range(gte=value)))
         elif op == "lte":
-            must.append(qm.FieldCondition(
-                key=field, range=qm.Range(lte=value)
-            ))
-        elif op == "contains_any":
-            # For array fields: at least one value must match
-            must.append(qm.FieldCondition(
-                key=field, match=qm.MatchAny(any=value)
-            ))
+            must.append(qm.FieldCondition(key=field, range=qm.Range(lte=value)))
+        elif op == "match_text":
+            must.append(qm.FieldCondition(key=field, match=qm.MatchText(text=value)))
 
     parts = {}
     if must:
@@ -453,6 +511,42 @@ def _ensure_text_index(backend) -> None:
             _text_index_ready["done"] = True
         else:
             log.warning("full-text index not ready yet: %s", exc)
+
+
+# Fields the where-filter commonly touches. Payload indexes on these keep
+# filtering (incl. the new OR/nested groups) fast instead of scanning.
+_KEYWORD_INDEX_FIELDS = [
+    "kw_alloy_system", "kw_techniques", "kw_mechanisms", "kw_properties",
+    "kw_approach", "journal", "article_type", "article_category",
+]
+_INTEGER_INDEX_FIELDS = ["year"]
+_kw_index_ready = {"done": False}
+
+
+def _ensure_keyword_indexes(backend) -> None:
+    """Ensure payload indexes exist on the commonly-filtered metadata fields so
+    where-filters stay fast. Idempotent, non-blocking (wait=False), best-effort:
+    a missing field or an existing index is fine and never fatal."""
+    if _kw_index_ready["done"]:
+        return
+    collections = [c for c in (COLL_TEXT, COLL_SUMMARIES) if c]
+    ok = True
+    for coll in collections:
+        specs = [(f, qm.PayloadSchemaType.KEYWORD) for f in _KEYWORD_INDEX_FIELDS]
+        specs += [(f, qm.PayloadSchemaType.INTEGER) for f in _INTEGER_INDEX_FIELDS]
+        for field, schema in specs:
+            try:
+                backend.qdrant.create_payload_index(
+                    collection_name=coll, field_name=field,
+                    field_schema=schema, wait=False,
+                )
+            except Exception as exc:
+                m = str(exc).lower()
+                if not ("already" in m or "exist" in m or "time" in m):
+                    ok = False
+    if ok:
+        _kw_index_ready["done"] = True
+    log.info("keyword payload indexes ensured (%s)", "ok" if ok else "partial; will retry")
 
 
 # ── Backend class ─────────────────────────────────────────────────────────
@@ -562,11 +656,15 @@ def build_server(
     backend = QdrantV2Backend(qdrant_url)
     mcp = FastMCP("publicationRAG-v2", host=host, port=port)
 
-    # Best-effort: build the full-text index for search_text_keyword now, so the
-    # first literal search is fast. Non-fatal if Qdrant isn't up yet — the tool
-    # re-ensures on demand.
+    # Best-effort: build the full-text index for search_text_keyword and the
+    # keyword payload indexes for fast where-filtering now. Non-fatal if Qdrant
+    # isn't up yet — the text index re-ensures on demand.
     try:
         _ensure_text_index(backend)
+    except Exception:
+        pass
+    try:
+        _ensure_keyword_indexes(backend)
     except Exception:
         pass
 
