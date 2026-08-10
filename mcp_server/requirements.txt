@@ -1,7 +1,7 @@
 # publicationRAG-v2 MCP server — runtime dependencies
 # Pinned with lower bounds; tested with the versions in comments.
 
-mcp>=1.9.0              # official Model Context Protocol SDK (FastMCP + streamable-http)
+mcp>=1.9.0,<2.0        # pin <2.0: v2 moved `mcp.server.fastmcp` and breaks our import
 qdrant-client>=1.8.0   # talks to the Qdrant vector database
 google-genai>=1.0      # Google Gemini embedding API client
 uvicorn>=0.30          # ASGI server for the HTTP transports
