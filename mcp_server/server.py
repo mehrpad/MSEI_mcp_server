@@ -62,6 +62,9 @@ else:
 # ── Configuration (every value overridable via environment / .env) ────────
 QDRANT_URL = os.getenv("QDRANT_URL", "http://localhost:6333")
 QDRANT_API_KEY = os.getenv("QDRANT_API_KEY", "").strip()
+# qdrant-client defaults to 5 s, too short for a cold first query on the
+# >1M-chunk corpus (vectors paged in from disk).
+QDRANT_TIMEOUT = int(os.getenv("QDRANT_TIMEOUT", "30"))
 EMBED_MODEL = os.getenv("EMBED_MODEL", "gemini-embedding-2-preview")
 COLLECTION_PREFIX = os.getenv("COLLECTION_PREFIX", "materials_v2")
 MCP_HOST = os.getenv("MCP_HOST", "0.0.0.0")
@@ -565,7 +568,7 @@ class QdrantV2Backend:
     @property
     def qdrant(self) -> QdrantClient:
         if self._qdrant is None:
-            kwargs: Dict[str, Any] = {"url": self._qdrant_url}
+            kwargs: Dict[str, Any] = {"url": self._qdrant_url, "timeout": QDRANT_TIMEOUT}
             if QDRANT_API_KEY:
                 kwargs["api_key"] = QDRANT_API_KEY
             self._qdrant = QdrantClient(**kwargs)

@@ -43,10 +43,18 @@ for f in "${files[@]}"; do
     continue
   fi
   echo "==> ${coll}  (from ${base})"
-  curl -sS -X POST \
+  if curl -sSf -X POST \
     "${QDRANT_URL%/}/collections/${coll}/snapshots/upload?priority=snapshot" \
     -H 'Content-Type: multipart/form-data' \
-    -F "snapshot=@${f}"
+    -F "snapshot=@${f}"; then
+    echo
+    # Qdrant keeps a copy of every uploaded snapshot under /qdrant/snapshots
+    # (inside the container, not on a volume). Drop it so repeated restores
+    # don't silently fill the disk.
+    curl -sS -X DELETE "${QDRANT_URL%/}/collections/${coll}/snapshots/${base}" >/dev/null || true
+  else
+    echo "!! Upload of ${base} failed." >&2
+  fi
   echo
 done
 
