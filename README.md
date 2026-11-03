@@ -141,6 +141,7 @@ MSEI_mcp_server/
 | `HOST_PORT_2` | `8081` | Port for the optional second-corpus server. |
 | `AUDIT_LOG` | _(unset)_ | If set (e.g. `/data/audit.log`), keep a permanent audit file. |
 | `QDRANT_API_KEY` | _(unset)_ | Only if you protect/expose Qdrant. |
+| `FIGURE_INDEX` | `/data/figure_index.json` | Index from `scripts/build-figure-index.py`; adds `image_path` (relative to the literature share root) to figure results. Rebuild after each corpus update. |
 | `QDRANT_TIMEOUT` | `30` | Seconds per Qdrant request (cold first queries on a big corpus can exceed the client's 5 s default). |
 | `LOG_LEVEL` | `INFO` | `DEBUG` for more detail. |
 

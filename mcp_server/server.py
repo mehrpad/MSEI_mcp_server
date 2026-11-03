@@ -79,6 +79,11 @@ EXTERNAL_SEARCH = os.getenv("EXTERNAL_SEARCH", "on").strip().lower() not in ("0"
 CONTACT_EMAIL = os.getenv("CONTACT_EMAIL", "").strip()
 XREF_CACHE_DB = os.getenv("XREF_CACHE_DB", "/data/crossref_openalex_cache.sqlite")
 
+# Figure image paths: DOI -> paper folder index built by
+# scripts/build-figure-index.py. Missing file = figure results just carry no
+# image_path.
+FIGURE_INDEX = os.getenv("FIGURE_INDEX", "/data/figure_index.json")
+
 
 def _env_on(name: str, default: str = "on") -> bool:
     return os.getenv(name, default).strip().lower() not in ("0", "off", "false", "no", "")
@@ -475,6 +480,36 @@ def _provenance(payload: Dict[str, Any], collection: str, point_id: str) -> Dict
     }
 
 
+_figure_index: Dict[str, Any] = {}
+
+
+def _figure_image_path(payload: Dict[str, Any]) -> Optional[str]:
+    """Image path of a figure, relative to the literature share root (WW1/public).
+
+    Clients prepend their mount: X:\\ on Windows, /Volumes/WW1/public/ on Mac.
+    Returns None if the paper's folder is not in the index.
+    """
+    if not _figure_index:
+        try:
+            with open(FIGURE_INDEX, "r", encoding="utf-8") as fh:
+                _figure_index.update(json.load(fh))
+            log.info("figure index loaded: %d DOIs", len(_figure_index.get("by_doi", {})))
+        except (OSError, ValueError) as exc:
+            log.warning("figure index unavailable (%s): %s", FIGURE_INDEX, exc)
+            _figure_index["by_doi"] = {}  # don't retry on every call
+    by_slug = _figure_index.get("by_slug", {})
+    slug = _figure_index["by_doi"].get((payload.get("doi") or "").strip().lower())
+    if not slug:
+        doc_uid = payload.get("doc_uid") or ""
+        if doc_uid.startswith("docid:") and doc_uid[6:] in by_slug:
+            slug = doc_uid[6:]
+    figure_id = payload.get("figure_id")
+    if not slug or not figure_id or slug not in by_slug:
+        return None
+    return "%s/%s/%s/%s/figure.png" % (
+        _figure_index["rel_root"], slug, by_slug[slug], figure_id)
+
+
 # ── Full-text keyword index (literal word search over body text) ──────────
 
 _text_index_ready = {"done": False}
@@ -821,6 +856,10 @@ def build_server(
     ) -> Dict[str, Any]:
         """Search figures by text description OR by image similarity.
 
+        Each result has image_path: the figure PNG relative to the literature
+        share root. Show it to the user with their mount prefixed, e.g.
+        X:\\<image_path> on Windows or /Volumes/WW1/public/<image_path> on Mac.
+
         Args:
             query: Text description (search_mode="text") or absolute image path (search_mode="visual").
             top_k: Number of results (default 10).
@@ -862,6 +901,7 @@ def build_server(
                     "kw_techniques": p.get("kw_techniques", []),
                     "kw_features": p.get("kw_features", []),
                     "referenced_by_chunks": p.get("referenced_by_chunks", []),
+                    "image_path": _figure_image_path(p),
                 })
                 records.append(rec)
 
@@ -1154,6 +1194,7 @@ def build_server(
                         "figure_id": p.get("figure_id", ""),
                         "figure_type": p.get("figure_type", ""),
                         "enriched_caption": p.get("enriched_caption", ""),
+                        "image_path": _figure_image_path(p),
                     })
             except Exception:
                 pass
@@ -1239,6 +1280,7 @@ def build_server(
                         "original_caption": fp.get("original_caption", ""),
                         "kw_techniques": fp.get("kw_techniques", []),
                         "kw_features": fp.get("kw_features", []),
+                        "image_path": _figure_image_path(fp),
                     })
 
             return {
@@ -1281,6 +1323,7 @@ def build_server(
                     "figure_id": fp.get("figure_id", ""),
                     "doi": fp.get("doi", ""),
                     "enriched_caption": fp.get("enriched_caption", ""),
+                    "image_path": _figure_image_path(fp),
                     "chunks": [],
                     "message": "No chunks reference this figure.",
                 }
@@ -1311,6 +1354,7 @@ def build_server(
                 "figure_id": fp.get("figure_id", ""),
                 "doi": fp.get("doi", ""),
                 "enriched_caption": fp.get("enriched_caption", ""),
+                "image_path": _figure_image_path(fp),
                 "chunk_count": len(chunks),
                 "chunks": chunks,
             }
@@ -1637,6 +1681,7 @@ def build_server(
                     "kw_features": p.get("kw_features", []),
                     "kw_keywords": p.get("kw_keywords", []),
                     "referenced_by_chunks": p.get("referenced_by_chunks", []),
+                    "image_path": _figure_image_path(p),
                 })
 
             # Sort by figure_id
@@ -1898,6 +1943,7 @@ def build_server(
                     "kw_alloy_system": p.get("kw_alloy_system", []),
                     "kw_techniques": p.get("kw_techniques", []),
                     "kw_features": p.get("kw_features", []),
+                    "image_path": _figure_image_path(p),
                 })
                 records.append(rec)
 
