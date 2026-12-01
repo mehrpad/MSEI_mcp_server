@@ -110,31 +110,74 @@ def _parse_tokens(raw: str) -> Dict[str, str]:
     return out
 
 
+# username (lower-case) -> group (Excel tab or CSV "Group" column), for the audit log
+USER_GROUPS: Dict[str, str] = {}
+
+
+def _is_xlsx(path: str) -> bool:
+    """True for an Excel workbook (a zip archive), whatever the file is called."""
+    try:
+        with open(path, "rb") as fh:
+            return fh.read(2) == b"PK"
+    except OSError:
+        return False
+
+
+def _read_member_rows(path: str) -> List[Dict[str, str]]:
+    """Read the member list as rows of lower-cased column -> stripped text.
+
+    * Excel (.xlsx): every tab is one group (e.g. WW1, WW2, WW3) with the
+      header row DisplayName, Name, Token; the tab name becomes "group".
+    * CSV: the header row names the columns; an optional "Group" column fills
+      "group".
+    """
+    rows: List[Dict[str, str]] = []
+    if _is_xlsx(path):
+        import openpyxl  # only needed for Excel member lists
+
+        wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+        try:
+            for ws in wb.worksheets:
+                it = ws.iter_rows(values_only=True)
+                header = [str(h or "").strip().lower() for h in next(it, ())]
+                for cells in it:
+                    row = {h: ("" if v is None else str(v).strip())
+                           for h, v in zip(header, cells) if h}
+                    if any(row.values()):
+                        row["group"] = ws.title.strip()
+                        rows.append(row)
+        finally:
+            wb.close()
+        return rows
+    with open(path, "r", encoding="utf-8-sig", newline="") as fh:
+        for row in csv.DictReader(fh):
+            rows.append({(k or "").strip().lower(): (v or "").strip()
+                         for k, v in row.items() if k})
+    return rows
+
+
 def _load_token_map(inline: str, file_path: str) -> Dict[str, str]:
     """Build the token -> username map for API-token auth.
 
     Two optional sources, merged:
       * MCP_AUTH_TOKENS       — inline "token=username,token2=username2".
-      * MCP_AUTH_TOKENS_FILE  — path to a CSV with a "Name" (IDM username) and a
-        "Token" column (the faculty export with a Token column added by
-        scripts/make-tokens.py). Rows with a blank Token are skipped.
+      * MCP_AUTH_TOKENS_FILE  — path to the member list (CSV, or an Excel
+        workbook with one tab per group) with a "Name" (IDM username) and a
+        "Token" column, filled by scripts/make-tokens.py. Rows with a blank
+        Token are skipped.
     Inline entries win on collision. Empty result → token auth DISABLED.
     """
     tokens: Dict[str, str] = {}
     path = (file_path or "").strip()
     if path and os.path.isfile(path):
         try:
-            with open(path, "r", encoding="utf-8-sig", newline="") as fh:
-                reader = csv.DictReader(fh)
-                fields = {(f or "").strip().lower(): f for f in (reader.fieldnames or [])}
-                name_f, tok_f = fields.get("name"), fields.get("token")
-                if tok_f:
-                    for row in reader:
-                        tok = (row.get(tok_f) or "").strip()
-                        name = (row.get(name_f) or "").strip() if name_f else ""
-                        if tok:
-                            tokens[tok] = name or ("user-" + tok[:6])
-        except OSError as exc:
+            for row in _read_member_rows(path):
+                tok, name = row.get("token", ""), row.get("name", "")
+                if tok:
+                    tokens[tok] = name or ("user-" + tok[:6])
+                    if name and row.get("group"):
+                        USER_GROUPS[name.lower()] = row["group"]
+        except Exception as exc:  # corrupt list too, not just OSError
             log.warning("could not read MCP_AUTH_TOKENS_FILE %s: %s", path, exc)
     tokens.update(_parse_tokens(inline))  # inline overrides file
     return tokens
@@ -156,9 +199,10 @@ def _load_allowed_users(inline: str, file_path: str) -> set:
     Two optional sources, combined:
       * ALLOWED_USERS   — inline comma-separated usernames.
       * ALLOWED_USERS_FILE — path to a file listing usernames, either
-        one-per-line (blank lines and "#" comments ignored) OR a CSV with a
+        one-per-line (blank lines and "#" comments ignored), a CSV with a
         header containing a "Name" column (e.g. the faculty member export),
-        in which case only that column is taken.
+        in which case only that column is taken, or an Excel workbook whose
+        tabs (one per group) each have a "Name" column.
     Everything is lower-cased and stripped so matching is case-insensitive.
     Empty result leaves the default-enabled allowlist empty, so the server
     fails closed instead of reopening to everyone.
@@ -169,7 +213,14 @@ def _load_allowed_users(inline: str, file_path: str) -> set:
         if part:
             users.add(part)
     path = (file_path or "").strip()
-    if path and os.path.isfile(path):
+    if path and os.path.isfile(path) and _is_xlsx(path):
+        try:
+            for row in _read_member_rows(path):
+                if row.get("name"):
+                    users.add(row["name"].lower())
+        except Exception as exc:
+            log.warning("could not read ALLOWED_USERS_FILE %s: %s", path, exc)
+    elif path and os.path.isfile(path):
         try:
             with open(path, "r", encoding="utf-8-sig", newline="") as fh:
                 rows = fh.read().splitlines()
@@ -2444,6 +2495,7 @@ def _audit_wrapper(app, server_label: str):
             "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "ip": ip,
             "user": user,
+            "group": USER_GROUPS.get((user or "").lower(), "-"),
             "method": method,
             "path": path,
             "auth": "token" if AUTH_ENABLED else "open",

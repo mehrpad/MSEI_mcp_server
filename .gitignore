@@ -3,6 +3,8 @@
 
 # Member/allowlist files hold personal data (names + IDM usernames) — never commit
 Mitglieder_detail.csv
+Mitglieder*.xlsx
+members*.xlsx
 allowed_users.csv
 allowed_users.txt
 config/allowed_users.*

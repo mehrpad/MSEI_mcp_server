@@ -164,6 +164,34 @@ The audit log shows the mapped user and flags rejected attempts:
 
 ---
 
+## Member list as an Excel workbook (one tab per chair)
+
+Instead of the CSV, the member list can be an Excel file (`Mitglieder.xlsx`)
+with **one tab per group** — e.g. `WW1`, `WW2`, `WW3`. Every tab has the same
+header row `DisplayName | Name | Token`; the tab name becomes the user's group
+and appears as `"group"` in the audit log. A new chair = a new tab.
+
+The server detects Excel by the file's content, so just point both settings at
+the workbook and mount it (VM `docker-compose.override.yml`):
+
+```yaml
+services:
+  mcp:
+    environment:
+      ALLOWED_USERS_FILE: /config/members.xlsx
+      MCP_AUTH_TOKENS_FILE: /config/members.xlsx
+    volumes:
+      - ./Mitglieder.xlsx:/config/members.xlsx:ro
+```
+
+To add someone: type their DisplayName and Name on the right tab, leave Token
+empty, then run `python3 scripts/make-tokens.py Mitglieder.xlsx` (fills every
+empty Token on every tab, keeps existing ones), copy the file to the VM and
+`docker compose restart mcp`. The Token column is formatted as text so Excel
+never turns a token into a number.
+
+---
+
 ## Managing the member list from the terminal (VM)
 
 Everything below is done **on the VM**, in the repo folder
