@@ -224,7 +224,7 @@ grep -v '^\s*#' .env | grep .
 ```
 
 You should see your real `GEMINI_API_KEY`, `COLLECTION_PREFIX=materials_v2`,
-`EMBED_MODEL=gemini-embedding-2-preview`, `HOST_PORT=8080`, and the 3 proxy lines.
+`EMBED_MODEL=gemini-embedding-2`, `HOST_PORT=8080`, and the 3 proxy lines.
 
 ---
 

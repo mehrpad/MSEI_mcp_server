@@ -53,7 +53,7 @@ docker compose logs -f mcp
 You should see a line like:
 
 ```
-publicationRAG-v2 starting | transport=streamable-http | qdrant=http://qdrant:6333 | prefix=materials_v2 | model=gemini-embedding-2-preview
+publicationRAG-v2 starting | transport=streamable-http | qdrant=http://qdrant:6333 | prefix=materials_v2 | model=gemini-embedding-2
 ```
 
 > **The address users will connect to** is

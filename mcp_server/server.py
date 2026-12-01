@@ -65,7 +65,7 @@ QDRANT_API_KEY = os.getenv("QDRANT_API_KEY", "").strip()
 # qdrant-client defaults to 5 s, too short for a cold first query on the
 # >1M-chunk corpus (vectors paged in from disk).
 QDRANT_TIMEOUT = int(os.getenv("QDRANT_TIMEOUT", "30"))
-EMBED_MODEL = os.getenv("EMBED_MODEL", "gemini-embedding-2-preview")
+EMBED_MODEL = os.getenv("EMBED_MODEL", "gemini-embedding-2")
 COLLECTION_PREFIX = os.getenv("COLLECTION_PREFIX", "materials_v2")
 MCP_HOST = os.getenv("MCP_HOST", "0.0.0.0")
 MCP_PORT = int(os.getenv("MCP_PORT", "8080"))

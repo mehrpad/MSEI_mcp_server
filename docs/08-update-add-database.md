@@ -169,7 +169,7 @@ Check free space before/after with `df -h`.
 ## A note on the embedding model
 
 Every database on this server must have been embedded with the **same model**
-(`EMBED_MODEL`, default `gemini-embedding-2-preview`). If a future corpus uses a
+(`EMBED_MODEL`, default `gemini-embedding-2`). If a future corpus uses a
 different embedding model or vector size, search will silently return nonsense.
 The ingest repo controls this — keep `EMBED_MODEL` in `.env` matched to it.
 

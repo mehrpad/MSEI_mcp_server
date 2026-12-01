@@ -73,7 +73,7 @@ word, or journal in the metadata) and `search_text_keyword` (literal word match 
 the full body text via a Qdrant full-text index) for exact tokens embeddings miss,
 multi-collection evidence packs, keyword/metadata filtering, citation-graph
 queries, composition/property search, image similarity, facets, and corpus stats.
-Embeddings use Google `gemini-embedding-2-preview` (3072-dim, cosine). It also
+Embeddings use Google `gemini-embedding-2` (3072-dim, cosine). It also
 adds **external discovery** (`search_external` / `get_external_work` /
 `resolve_reference`) over **Crossref + OpenAlex** for related publications not in
 the local library ([docs/13](docs/13-external-search.md)), plus `list_databases`,
@@ -127,7 +127,7 @@ MSEI_mcp_server/
 |----------|---------|---------|
 | `GEMINI_API_KEY` | — | **Required.** Google embedding key (server-side only). |
 | `COLLECTION_PREFIX` | `materials_v2` | Which corpus (collection prefix) to serve. |
-| `EMBED_MODEL` | `gemini-embedding-2-preview` | Must match what the data was ingested with. |
+| `EMBED_MODEL` | `gemini-embedding-2` | Must match what the data was ingested with. |
 | `HOST_PORT` | `8080` | Port the server is published on. |
 | `CONTACT_EMAIL` | _(unset)_ | Email for the Crossref/OpenAlex "polite pool" ([docs/13](docs/13-external-search.md)). |
 | `EXTERNAL_SEARCH` | `on` | External discovery (Crossref+OpenAlex). Set `off` to disable. |
