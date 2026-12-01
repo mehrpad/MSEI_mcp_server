@@ -93,6 +93,22 @@ docker compose exec mcp cat /data/audit.log | tail -50
 
 Each line is JSON: timestamp, client IP, the `X-User` they declared, method, path.
 
+### Tool calls and failing tools
+
+Every tool call also gets one JSON line: user, group, tool, duration (`ms`) and
+`status` — `ok`, `error` (the tool returned an error, e.g. Google rejected the
+embedding call) or `exception`, plus the error text. To see what is failing:
+
+```bash
+docker compose exec mcp grep '"status": "error"\|"status": "exception"' /data/audit.log | tail -20
+# without AUDIT_LOG:
+docker compose logs mcp | grep 'audit.tool' | grep -v '"status": "ok"' | tail -20
+```
+
+The same error on every semantic search (`search_publications`,
+`search_text`, `search_figures`, …) usually means the embedding API is down
+or the model was retired.
+
 ---
 
 ## Make it survive reboots

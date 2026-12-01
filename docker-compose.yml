@@ -46,7 +46,7 @@ services:
       ALLOWLIST_ENABLED: ${ALLOWLIST_ENABLED:-on}
       ALLOWED_USERS_FILE: ${ALLOWED_USERS_FILE:-/config/allowed_users.csv}
     volumes:
-      - mcp_data:/data          # used only if you enable AUDIT_LOG=/data/audit.log
+      - mcp_data:/data          # audit log (AUDIT_LOG), figure index, Crossref cache
       # Default access control from the member CSV (read-only). The MCP server
       # fails closed if the mounted file is missing or empty.
       # For stronger per-user tokens, add a Token column and set

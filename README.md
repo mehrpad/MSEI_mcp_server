@@ -139,7 +139,8 @@ MSEI_mcp_server/
 | `MCP_AUTH_TOKENS_FILE` | _(unset)_ | Per-user tokens from a CSV with `Name` + `Token` columns, or an Excel workbook with one tab per group (from `scripts/make-tokens.py`). Strong, unspoofable auth. See [docs/10](docs/10-api-token-auth.md). |
 | `COLLECTION_PREFIX_2` | _(unset)_ | Second corpus for the optional `--profile second` server ([docs/08](docs/08-update-add-database.md)). |
 | `HOST_PORT_2` | `8081` | Port for the optional second-corpus server. |
-| `AUDIT_LOG` | _(unset)_ | If set (e.g. `/data/audit.log`), keep a permanent audit file. |
+| `AUDIT_LOG` | _(unset)_ | If set (e.g. `/data/audit.log`), keep a permanent, size-capped audit file (requests + one line per tool call). `AUDIT_LOG_MAX_MB` (50) / `AUDIT_LOG_BACKUPS` (20) set the rotation. |
+| `LOG_TOOL_ARGS` | `off` | `on` also logs tool argument values (e.g. query text), truncated. Off = argument names only. |
 | `QDRANT_API_KEY` | _(unset)_ | Only if you protect/expose Qdrant. |
 | `FIGURE_INDEX` | `/data/figure_index.json` | Index from `scripts/build-figure-index.py`; adds `image_path` (relative to the literature share root) to figure results. Rebuild after each corpus update. |
 | `QDRANT_TIMEOUT` | `30` | Seconds per Qdrant request (cold first queries on a big corpus can exceed the client's 5 s default). |

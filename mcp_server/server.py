@@ -15,7 +15,9 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import functools
 import logging
+import logging.handlers
 import os
 import sys
 import time
@@ -286,6 +288,12 @@ logging.basicConfig(
 )
 log = logging.getLogger("publicationRAG")
 audit = logging.getLogger("publicationRAG.audit")
+# One line per tool call. A child of `audit`, so it lands wherever the audit
+# trail goes (stderr, or the AUDIT_LOG file).
+tool_log = logging.getLogger("publicationRAG.audit.tool")
+# Query text is research data tied to a username: off by default, argument
+# names only. LOG_TOOL_ARGS=on logs the (truncated) values for debugging.
+LOG_TOOL_ARGS = _env_on("LOG_TOOL_ARGS", "off")
 if ALLOWLIST_ENABLED and not ALLOWED_USERS:
     log.error(
         "username allowlist is enabled but no users were loaded from "
@@ -294,7 +302,13 @@ if ALLOWLIST_ENABLED and not ALLOWED_USERS:
     )
 if AUDIT_LOG:
     try:
-        _h = logging.FileHandler(AUDIT_LOG, encoding="utf-8")
+        # Size-capped so a busy server can't fill the disk:
+        # AUDIT_LOG_MAX_MB per file, AUDIT_LOG_BACKUPS old files kept.
+        _h = logging.handlers.RotatingFileHandler(
+            AUDIT_LOG, encoding="utf-8",
+            maxBytes=int(os.getenv("AUDIT_LOG_MAX_MB", "50")) * 1024 * 1024,
+            backupCount=int(os.getenv("AUDIT_LOG_BACKUPS", "20")),
+        )
         _h.setFormatter(logging.Formatter("%(message)s"))
         audit.addHandler(_h)
         audit.propagate = False
@@ -735,6 +749,65 @@ class QdrantV2Backend:
         return result.embeddings[0].values
 
 
+# ── Tool-call logging ─────────────────────────────────────────────────────
+
+def _log_tool_calls(mcp: FastMCP) -> None:
+    """Make every @mcp.tool() log one line per call.
+
+    Tools catch their own exceptions and return {"error": ...}, so without this
+    a failing backend (e.g. a retired embedding model) leaves no trace in the
+    logs. Logged: user, group, tool, duration, ok/error/exception + error text.
+    """
+    register_tool = mcp.tool
+
+    def _user() -> str:
+        # The ASGI wrapper stores the resolved username in the request state.
+        try:
+            req = mcp.get_context().request_context.request
+            return getattr(req.state, "user", "-") if req is not None else "-"
+        except Exception:
+            return "-"
+
+    def tool(*dargs, **dkwargs):
+        register = register_tool(*dargs, **dkwargs)
+
+        def decorate(fn):
+            @functools.wraps(fn)  # keeps the signature FastMCP builds the schema from
+            def logged(*args, **kwargs):
+                t0 = time.monotonic()
+                status, error = "ok", None
+                try:
+                    result = fn(*args, **kwargs)
+                    if isinstance(result, dict) and result.get("error"):
+                        status, error = "error", str(result["error"])
+                    return result
+                except Exception as exc:
+                    status, error = "exception", repr(exc)
+                    raise
+                finally:
+                    user = _user()
+                    entry = {
+                        "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                        "user": user,
+                        "group": USER_GROUPS.get(user.lower(), "-"),
+                        "tool": fn.__name__,
+                        "ms": int((time.monotonic() - t0) * 1000),
+                        "status": status,
+                    }
+                    if error:
+                        entry["error"] = error[:500]
+                    entry["args"] = ({k: str(v)[:300] for k, v in kwargs.items()}
+                                     if LOG_TOOL_ARGS else sorted(kwargs))
+                    tool_log.log(logging.INFO if status == "ok" else logging.WARNING,
+                                 json.dumps(entry, ensure_ascii=False))
+
+            return register(logged)
+
+        return decorate
+
+    mcp.tool = tool
+
+
 # ── Server builder ────────────────────────────────────────────────────────
 
 def build_server(
@@ -744,6 +817,7 @@ def build_server(
 ) -> FastMCP:
     backend = QdrantV2Backend(qdrant_url)
     mcp = FastMCP("publicationRAG-v2", host=host, port=port)
+    _log_tool_calls(mcp)
 
     # Best-effort: build the full-text index for search_text_keyword and the
     # keyword payload indexes for fast where-filtering now. Non-fatal if Qdrant
@@ -2500,6 +2574,9 @@ def _audit_wrapper(app, server_label: str):
             "path": path,
             "auth": "token" if AUTH_ENABLED else "open",
         }))
+        # Hand the resolved username to the tool layer (Starlette request.state)
+        # for the per-tool-call log line.
+        scope.setdefault("state", {})["user"] = user
         await app(scope, receive, send)
 
     return wrapped
